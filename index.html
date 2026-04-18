@@ -1,0 +1,544 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Phasor Garden — Daily Build</title>
+<style>
+  :root {
+    --bg: #0a0a0e;
+    --fg: #c8c8cc;
+    --fg-dim: #666;
+    --accent: #4a8;
+    --amber: #ca4;
+    --red: #c55;
+    --panel-bg: rgba(10,10,14,0.85);
+    --border: #2a2a30;
+    --space-xs: 0.25rem;
+    --space-sm: 0.5rem;
+    --space-md: 1rem;
+    --space-lg: 2rem;
+    --text-sm: 0.75rem;
+    --text-base: 0.875rem;
+    --text-lg: 1.1rem;
+  }
+  * { margin:0; padding:0; box-sizing:border-box; }
+  html, body { height:100%; background:var(--bg); color:var(--fg); font-family:'SF Mono','Fira Code','Cascadia Code',monospace; font-size:var(--text-base); overflow:hidden; }
+
+  #main-canvas {
+    position:absolute; top:0; left:0; width:100%; height:100%;
+  }
+
+  /* HUD overlay div for CSS overlays (scanlines, vignette, flash) */
+  #overlay {
+    position:absolute; top:0; left:0; width:100%; height:100%;
+    pointer-events:none; z-index:2;
+  }
+  #scanlines {
+    position:absolute; inset:0;
+    background: repeating-linear-gradient(0deg, transparent, transparent 2px, rgba(0,0,0,0.08) 2px, rgba(0,0,0,0.08) 4px);
+  }
+  #vignette {
+    position:absolute; inset:0;
+    background: radial-gradient(ellipse at center, transparent 50%, rgba(0,0,0,0.5) 100%);
+  }
+  #flash-overlay {
+    position:absolute; inset:0; background:white; opacity:0; transition:opacity 0.15s;
+  }
+  #flash-overlay.flash { opacity:0.12; }
+
+  /* HUD panel */
+  #hud {
+    position:absolute; top:var(--space-md); left:var(--space-md);
+    background:var(--panel-bg); backdrop-filter:blur(6px);
+    border:1px solid var(--border); border-radius:4px;
+    padding:var(--space-sm) var(--space-md); z-index:3;
+    font-size:var(--text-sm); line-height:1.6; min-width:200px;
+  }
+  #hud .title {
+    font-size:var(--text-lg); font-weight:600; letter-spacing:0.5px;
+    margin-bottom:var(--space-xs);
+  }
+  #hud .row { display:flex; justify-content:space-between; gap:var(--space-lg); }
+  #hud .label { color:var(--fg-dim); }
+  #hud .val { color:var(--accent); }
+  #hud .val.amber { color:var(--amber); }
+
+  /* Status LED */
+  .led { display:inline-block; width:6px; height:6px; border-radius:50%; margin-right:6px; vertical-align:middle; }
+  .led-green { background:#0c0; box-shadow:0 0 4px #0c0; animation:pulse-green 2.5s ease-in-out infinite; }
+  .led-amber { background:#ca4; box-shadow:0 0 4px #ca4; animation:pulse-amber 1.5s ease-in-out infinite; }
+
+  @keyframes pulse-green { 0%,100%{opacity:1} 50%{opacity:0.5} }
+  @keyframes pulse-amber { 0%,100%{opacity:1} 50%{opacity:0.4} }
+
+  /* Cursor blink for live readouts */
+  .cursor {
+    display:inline-block; width:7px; height:12px; background:var(--accent);
+    animation:cursor-blink 1s step-end infinite; vertical-align:middle; margin-left:2px;
+  }
+  @keyframes cursor-blink { 0%,100%{opacity:1} 50%{opacity:0} }
+
+  /* Corner brackets */
+  .corner-bracket {
+    position:absolute; z-index:3; color:var(--border); font-size:20px;
+    line-height:1; pointer-events:none;
+  }
+  .corner-tl { top:12px; left:12px; }
+  .corner-tr { top:12px; right:12px; }
+  .corner-bl { bottom:12px; left:12px; }
+  .corner-br { bottom:12px; right:12px; }
+
+  /* Controls */
+  #controls {
+    position:absolute; bottom:var(--space-md); left:50%; transform:translateX(-50%);
+    background:var(--panel-bg); backdrop-filter:blur(6px);
+    border:1px solid var(--border); border-radius:4px;
+    padding:var(--space-sm) var(--space-md); z-index:3;
+    display:flex; gap:var(--space-sm); align-items:center; flex-wrap:wrap;
+  }
+  #controls button {
+    background:transparent; color:var(--fg); border:1px solid var(--border);
+    padding:8px 14px; border-radius:3px; cursor:pointer; font-family:inherit;
+    font-size:var(--text-sm); min-height:44px; transition:background 0.15s;
+  }
+  #controls button:hover { background:rgba(255,255,255,0.05); }
+  #controls button.active { background:rgba(68,170,136,0.15); border-color:var(--accent); color:var(--accent); }
+
+  #controls label {
+    color:var(--fg-dim); font-size:var(--text-sm); display:flex; align-items:center;
+    gap:var(--space-xs); min-height:44px;
+  }
+  #controls input[type="range"] {
+    width:80px; height:44px; accent-color:var(--accent); cursor:pointer;
+  }
+  #controls select {
+    background:var(--bg); color:var(--fg); border:1px solid var(--border);
+    padding:8px 10px; border-radius:3px; font-family:inherit; font-size:var(--text-sm);
+    min-height:44px; cursor:pointer;
+  }
+
+  /* Mobile */
+  @media(max-width:600px) {
+    #hud { font-size:var(--text-sm); padding:6px 10px; top:8px; left:8px; }
+    #hud .title { font-size:var(--text-base); }
+    #controls { bottom:8px; padding:6px; gap:4px; max-width:95vw; }
+    #controls button { padding:6px 10px; font-size:0.7rem; }
+    .corner-bracket { font-size:16px; }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation-duration:0.01ms !important; transition-duration:0.01ms !important; }
+    .cursor { animation:none; opacity:0.5; }
+    .led-green, .led-amber { animation:none; opacity:0.8; }
+  }
+
+  /* Tick counter display */
+  #tick-bar {
+    position:absolute; bottom:80px; left:0; right:0; height:2px; z-index:3;
+    pointer-events:none;
+  }
+  #tick-bar .tick {
+    position:absolute; bottom:0; width:1px; background:var(--border);
+  }
+
+</style>
+</head>
+<body>
+
+<canvas id="main-canvas"></canvas>
+
+<div id="overlay">
+  <div id="scanlines"></div>
+  <div id="vignette"></div>
+  <div id="flash-overlay"></div>
+</div>
+
+<div id="hud">
+  <div class="title"><span class="led led-green"></span>PHASOR GARDEN</div>
+  <div class="row"><span class="label">mode</span><span class="val" id="hud-mode">breathe</span></div>
+  <div class="row"><span class="label">terms</span><span class="val" id="hud-terms">6</span></div>
+  <div class="row"><span class="label">phase</span><span class="val amber" id="hud-phase">0.00°<span class="cursor"></span></span></div>
+  <div class="row"><span class="label">audio</span><span class="val" id="hud-audio">—</span></div>
+  <div class="row"><span class="label">fps</span><span class="val" id="hud-fps">60</span></div>
+</div>
+
+<div class="corner-bracket corner-tl">┌</div>
+<div class="corner-bracket corner-tr">┐</div>
+<div class="corner-bracket corner-bl">└</div>
+<div class="corner-bracket corner-br">┘</div>
+
+<div id="controls">
+  <button id="btn-breathe" class="active" data-mode="breathe">breathe</button>
+  <button id="btn-spiral" data-mode="spiral">spiral</button>
+  <button id="btn-bloom" data-mode="bloom">bloom</button>
+  <button id="btn-lissajous" data-mode="lissajous">lissajous</button>
+  <label>terms
+    <input type="range" id="slider-terms" min="2" max="12" value="6" step="1">
+  </label>
+  <label>speed
+    <input type="range" id="slider-speed" min="0.1" max="3" value="1" step="0.1">
+  </label>
+  <label>trail
+    <input type="range" id="slider-trail" min="0.85" max="0.99" value="0.95" step="0.01">
+  </label>
+  <button id="btn-audio" data-active="false">🎤 audio</button>
+  <button id="btn-capture">📷 capture</button>
+</div>
+
+<script>
+(function() {
+  'use strict';
+
+  // ─── Canvas setup ───
+  const canvas = document.getElementById('main-canvas');
+  const ctx = canvas.getContext('2d');
+  let W, H, cx, cy;
+
+  // Cap DPR for performance — prevents 2-4x render overload on retina
+  const DPR = Math.min(window.devicePixelRatio || 1, 1.5);
+  function resize() {
+    W = window.innerWidth;
+    H = window.innerHeight;
+    canvas.width = W * DPR;
+    canvas.height = H * DPR;
+    canvas.style.width = W + 'px';
+    canvas.style.height = H + 'px';
+    ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+    cx = W / 2;
+    cy = H / 2;
+  }
+  window.addEventListener('resize', resize);
+  resize();
+
+  // ─── State ───
+  const state = {
+    mode: 'breathe',
+    terms: 6,
+    speed: 1,
+    trailAlpha: 0.95,
+    phase: 0,
+    audioLevel: 0,
+    audioEnabled: false,
+    audioCtx: null,
+    analyser: null,
+    dataArray: null,
+    fps: 60,
+    frameCount: 0,
+    fpsTime: performance.now(),
+  };
+
+  // ─── Phasor definitions (pre-computed params per term index) ───
+  // Each phasor: { freq, amp, phaseOffset }
+  // Pre-compute based on term count
+  function generatePhasorParams(n) {
+    const params = [];
+    for (let i = 0; i < n; i++) {
+      // Frequencies: mix of positive and negative, small integers for harmonics
+      const freq = (i % 2 === 0) ? (i + 1) : -(i + 1);
+      // Amplitude: decreases with harmonic number
+      const amp = 1.0 / (i + 1);
+      // Phase offset: spread evenly
+      const phaseOffset = (i * Math.PI * 2) / n;
+      params.push({ freq, amp, phaseOffset });
+    }
+    return params;
+  }
+
+  // ─── Compute phasor tip position ───
+  function phasorTip(phasors, time, audioBoost) {
+    let x = 0, y = 0;
+    for (let i = 0; i < phasors.length; i++) {
+      const p = phasors[i];
+      const a = p.amp * (1 + audioBoost * 0.4);
+      const theta = p.freq * time + p.phaseOffset;
+      x += a * Math.cos(theta);
+      y += a * Math.sin(theta);
+    }
+    return { x, y };
+  }
+
+  // ─── Mode-specific parametric functions ───
+
+  // Breathe: expanding/contracting phasor sum
+  function modeBreathe(t, phasors) {
+    const breathe = 1 + 0.3 * Math.sin(t * 0.5);
+    const tip = phasorTip(phasors, t, state.audioLevel);
+    return { x: cx + tip.x * breathe * 120, y: cy + tip.y * breathe * 120 };
+  }
+
+  // Spiral: smooth power-law spiral (no discontinuities)
+  function modeSpiral(t, phasors) {
+    const r = 10 + 180 * (1 - Math.exp(-t * 0.06 * state.speed));
+    const wobble = 1 + 0.15 * Math.sin(t * 0.2);
+    const tip = phasorTip(phasors, t, state.audioLevel);
+    return { x: cx + tip.x * r * wobble, y: cy + tip.y * r * wobble };
+  }
+
+  // Bloom: radial burst with phasor perturbation
+  function modeBloom(t, phasors) {
+    const cycle = (Math.sin(t * 0.3) + 1) / 2;
+    const radius = 20 + cycle * 190 + state.audioLevel * 80;
+    const tip = phasorTip(phasors, t * 0.7, state.audioLevel);
+    const angle = t * 0.2 + tip.x * 0.5;
+    return { x: cx + Math.cos(angle) * radius, y: cy + Math.sin(angle) * radius };
+  }
+
+  // Lissajous: classic x/y independent sine sums
+  function modeLissajous(t, phasors) {
+    let lx = 0, ly = 0;
+    for (let i = 0; i < phasors.length; i++) {
+      const p = phasors[i];
+      if (i % 2 === 0) {
+        lx += p.amp * Math.sin(p.freq * t + p.phaseOffset);
+      } else {
+        ly += p.amp * Math.cos(p.freq * t + p.phaseOffset);
+      }
+    }
+    const boost = 1 + state.audioLevel * 0.5;
+    return { x: cx + lx * 180 * boost, y: cy + ly * 180 * boost };
+  }
+
+  function getModePos(t, phasors) {
+    switch (state.mode) {
+      case 'breathe': return modeBreathe(t, phasors);
+      case 'spiral': return modeSpiral(t, phasors);
+      case 'bloom': return modeBloom(t, phasors);
+      case 'lissajous': return modeLissajous(t, phasors);
+      default: return modeBreathe(t, phasors);
+    }
+  }
+
+  // ─── Drawing phasor circles (the "garden") ───
+  function drawPhasorCircles(phasors, t) {
+    let originX = cx, originY = cy;
+    ctx.strokeStyle = 'rgba(100,100,110,0.15)';
+    ctx.lineWidth = 0.5;
+
+    for (let i = 0; i < phasors.length; i++) {
+      const p = phasors[i];
+      const theta = p.freq * t + p.phaseOffset;
+      const r = Math.abs(p.amp) * 120 * (1 + state.audioLevel * 0.4);
+      const endX = originX + r * Math.cos(theta);
+      const endY = originY + r * Math.sin(theta);
+
+      // Circle (radius = arm length)
+      ctx.beginPath();
+      ctx.arc(originX, originY, r, 0, Math.PI * 2);
+      ctx.stroke();
+
+      // Arm line
+      ctx.strokeStyle = 'rgba(100,200,170,0.25)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(originX, originY);
+      ctx.lineTo(endX, endY);
+      ctx.stroke();
+      ctx.strokeStyle = 'rgba(100,100,110,0.15)';
+      ctx.lineWidth = 0.5;
+
+      originX = endX;
+      originY = endY;
+    }
+
+    return { x: originX, y: originY };
+  }
+
+  // ─── Color palette for trails ───
+  function trailColor(t, hue) {
+    const h = (hue + t * 15) % 360;
+    return `hsla(${h}, 50%, 60%, 0.7)`;
+  }
+
+  // ─── Previous point for continuous line ───
+  let prevPos = null;
+  let hueBase = 140; // green-teal base
+  let phasors = generatePhasorParams(state.terms);
+
+  // ─── Audio ───
+  async function initAudio() {
+    try {
+      state.audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const source = state.audioCtx.createMediaStreamSource(stream);
+      state.analyser = state.audioCtx.createAnalyser();
+      state.analyser.fftSize = 256;
+      source.connect(state.analyser);
+      state.dataArray = new Uint8Array(state.analyser.frequencyBinCount);
+      state.audioEnabled = true;
+      document.getElementById('btn-audio').textContent = '🎤 ON';
+      document.getElementById('btn-audio').setAttribute('data-active', 'true');
+      document.getElementById('hud-audio').textContent = 'active';
+      document.getElementById('hud-audio').className = 'val';
+      document.querySelector('.led').className = 'led led-amber';
+    } catch(e) {
+      document.getElementById('hud-audio').textContent = 'denied';
+      document.getElementById('btn-audio').textContent = '🎤 no mic';
+    }
+  }
+
+  function updateAudio() {
+    if (state.analyser && state.dataArray) {
+      state.analyser.getByteFrequencyData(state.dataArray);
+      let sum = 0;
+      // Weight bass frequencies more
+      for (let i = 0; i < state.dataArray.length; i++) {
+        const weight = i < 16 ? 1.5 : (i < 32 ? 1.0 : 0.5);
+        sum += state.dataArray[i] * weight;
+      }
+      state.audioLevel = (sum / state.dataArray.length) / 128;
+      state.audioLevel = Math.min(state.audioLevel, 1);
+    } else {
+      // Oscillate audio level slightly even without mic for visual interest
+      state.audioLevel = 0.1 + 0.1 * Math.sin(state.phase * 0.3);
+    }
+  }
+
+  // ─── Capture ───
+  function captureScreenshot() {
+    // Flash effect
+    const flash = document.getElementById('flash-overlay');
+    flash.classList.add('flash');
+    setTimeout(() => flash.classList.remove('flash'), 150);
+
+    // Composite canvas with HUD and download
+    const offscreen = document.createElement('canvas');
+    offscreen.width = canvas.width;
+    offscreen.height = canvas.height;
+    const oCtx = offscreen.getContext('2d');
+
+    // Main canvas + scanlines + vignette
+    oCtx.drawImage(canvas, 0, 0);
+
+    // Text watermark
+    oCtx.fillStyle = 'rgba(200,200,204,0.6)';
+    oCtx.font = '12px SF Mono, Fira Code, monospace';
+    oCtx.fillText(`phasor garden — ${state.mode} — ${new Date().toISOString().slice(0,19)}`, 16, H - 16);
+
+    offscreen.toBlob(blob => {
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `phasor-garden-${state.mode}-${Date.now()}.png`;
+      a.click();
+      URL.revokeObjectURL(url);
+    }, 'image/png');
+  }
+
+  // ─── Main render loop ───
+  let lastTime = performance.now();
+
+  function draw(now) {
+    const dt = (now - lastTime) / 1000;
+    lastTime = now;
+
+    // FPS tracking
+    state.frameCount++;
+    if (now - state.fpsTime > 1000) {
+      state.fps = state.frameCount;
+      state.frameCount = 0;
+      state.fpsTime = now;
+    }
+
+    // Phase
+    state.phase += dt * state.speed * 0.8;
+
+    // Audio
+    updateAudio();
+
+    // Trail fade (not clearRect — preserves previous frames with alpha)
+    ctx.fillStyle = `rgba(10,10,14,${1 - state.trailAlpha})`;
+    ctx.fillRect(0, 0, W, H);
+
+    // Draw current position
+    pos = getModePos(state.phase, phasors);
+
+    // Draw the phasor circles (on a semi-transparent layer)
+    if (state.mode !== 'lissajous') {
+      circleEnd = drawPhasorCircles(phasors, state.phase);
+    }
+
+    // Trail line
+    if (prevPos) {
+      hueBase = (hueBase + dt * 8 + state.audioLevel * 30) % 360;
+      ctx.strokeStyle = trailColor(state.phase, hueBase);
+      ctx.lineWidth = 1.5 + state.audioLevel * 2;
+      ctx.beginPath();
+      ctx.moveTo(prevPos.x, prevPos.y);
+      ctx.lineTo(pos.x, pos.y);
+      ctx.stroke();
+
+      // Glow dot at current tip
+      ctx.beginPath();
+      ctx.arc(pos.x, pos.y, 2 + state.audioLevel * 4, 0, Math.PI * 2);
+      ctx.fillStyle = trailColor(state.phase, hueBase + 30);
+      ctx.fill();
+    }
+
+    prevPos = { ...pos };
+
+    // Update HUD
+    document.getElementById('hud-phase').innerHTML = `${(state.phase * 180 / Math.PI % 360).toFixed(1)}°<span class="cursor"></span>`;
+    document.getElementById('hud-fps').textContent = state.fps;
+
+    requestAnimationFrame(draw);
+  }
+
+  let pos = { x: cx, y: cy };
+  let circleEnd = { x: cx, y: cy };
+
+  // ─── Controls ───
+  document.querySelectorAll('#controls button[data-mode]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      document.querySelectorAll('#controls button[data-mode]').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+      state.mode = btn.dataset.mode;
+      document.getElementById('hud-mode').textContent = state.mode;
+      prevPos = null; // Reset trail on mode change
+
+      // Flash feedback
+      const flash = document.getElementById('flash-overlay');
+      flash.classList.add('flash');
+      setTimeout(() => flash.classList.remove('flash'), 100);
+    });
+  });
+
+  document.getElementById('btn-audio').addEventListener('click', () => {
+    if (!state.audioEnabled) {
+      initAudio();
+    } else {
+      if (state.audioCtx && state.audioCtx.state === 'running') {
+        state.audioCtx.close();
+        state.audioEnabled = false;
+        state.analyser = null;
+        document.getElementById('btn-audio').textContent = '🎤 audio';
+        document.getElementById('btn-audio').setAttribute('data-active', 'false');
+        document.getElementById('hud-audio').textContent = '—';
+        document.querySelector('.led').className = 'led led-green';
+      }
+    }
+  });
+
+  document.getElementById('btn-capture').addEventListener('click', captureScreenshot);
+
+  document.getElementById('slider-terms').addEventListener('input', e => {
+    state.terms = parseInt(e.target.value);
+    phasors = generatePhasorParams(state.terms);
+    document.getElementById('hud-terms').textContent = state.terms;
+    prevPos = null;
+  });
+
+  document.getElementById('slider-speed').addEventListener('input', e => {
+    state.speed = parseFloat(e.target.value);
+  });
+
+  document.getElementById('slider-trail').addEventListener('input', e => {
+    state.trailAlpha = parseFloat(e.target.value);
+  });
+
+  // Start
+  requestAnimationFrame(draw);
+})();
+</script>
+</body>
+</html>
